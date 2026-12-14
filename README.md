@@ -1,18 +1,26 @@
-# AmirInit / Life Observatory
+<a href="https://amirinit.github.io/Amirinit/">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (max-width: 600px)" srcset="assets/observatory-mobile.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/observatory.png">
+    <source media="(max-width: 600px)" srcset="assets/observatory-mobile.gif">
+    <img width="100%" src="assets/observatory.gif" alt="Amir Parsa Rabiei · AI research and security engineering. Open Life Observatory to explore my GitHub calendar evolving under Conway’s Game of Life.">
+  </picture>
+</a>
 
-**Simple rules. Unscripted structure.**
+**[Try the lab →](https://amirinit.github.io/Amirinit/)** · [Method](docs/method.md) · [Still image](assets/observatory.png)
 
-<picture>
-  <source media="(max-width: 600px)" srcset="assets/observatory-mobile.gif">
-  <img src="assets/observatory.gif" alt="A public GitHub contribution calendar evolving under Conway's Game of Life, with generation and population counts.">
-</picture>
+Each active day on my GitHub calendar becomes a cell in Conway’s Game of Life. Change one cell in the lab to see how long the two patterns differ.
 
-Each day of public contribution activity becomes a living cell. Conway's B3/S23 rule then evolves that initial condition; the episode restarts so the origin remains visible. [Explore Emergence Lab →](https://amirinit.github.io/Amirinit/) · [Static view](assets/observatory.png) · [Method & source](docs/method.md)
+## Hi, I’m Amir Parsa Rabiei
 
-I'm Amirparsa, a software engineering student interested in the meeting point of artificial intelligence, quantitative research, and computational systems. I explore intelligent agents, financial technology, cybersecurity, and Linux, drawn to the ways mathematics and careful engineering can make complex ideas useful. Open source and scientific curiosity shape how I learn and build.
+I study software engineering in Hamadan, Iran. I’ve worked in security operations and AI consulting, and my team won [IranCTF](https://amirinit.github.io/#recognition). My research interests span Persian NLP and the reliability of AI models in finance.
 
-### Beyond the Observatory
+**[Portfolio](https://amirinit.github.io/)** · [CV](https://amirinit.github.io/assets/resume.pdf) · [Research](https://amirinit.github.io/#research) · [Get in touch](https://amirinit.github.io/#contact)
 
-For a closer look at my research, projects, and background, visit my personal website.
+## Selected work
 
-**[Explore my website →](https://amirinit.github.io/)**
+**[ChatArchive](https://github.com/AmirInit/ChatArchive-Extension)** · I built a browser extension to review and redact AI conversations locally before saving them as Markdown or JSON.
+
+**[Windscribe browser extension](https://github.com/Windscribe/browser-extension-mv3/pull/8)** · I traced browser lag to redundant messages sent to every tab. In a 1,000-tab Vivaldi test, my proposed patch cut channel openings from 3,000 to zero across three updates.
+
+**[BERTCaps](https://arxiv.org/abs/2412.05591)** · We combined BERT and capsule networks to predict both sentiment and product category from Persian reviews on Digikala.

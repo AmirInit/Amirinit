@@ -1,32 +1,56 @@
-# Method & operation
+# Life Observatory
 
-## Public data and Conway's rules
+[Open Emergence Lab](https://amirinit.github.io/Amirinit/) · [Profile](../README.md) · [Static desktop](../assets/observatory.png) · [Static mobile](../assets/observatory-mobile.png)
 
-The observatory reads GitHub's **unauthenticated public** contribution calendar at `github.com/users/AmirInit/contributions`. It uses no credential, so it exposes only information already visible publicly. If the profile is configured to include anonymized private contributions, those aggregate counts are already public. GitHub's official GraphQL API can expose additional activity when queried as the account owner; the public page avoids that ambiguity. Its HTML is not a stable API: strict validation rejects incomplete, malformed, stale, or inconsistent calendars and leaves the previous generated files in place. Network failures are retried; persistent failures stop the refresh.
+## From GitHub activity to generation zero
 
-Dates are sorted and checked for a continuous year. Columns are weeks, Sunday through Saturday are rows, and a day with a nonzero count seeds a live cell. GitHub's four intensity levels color generation zero only. B3/S23 evolves synchronously on an unbounded plane; colors, fades, and animation have no effect on the binary state. The renderer computes all 25 discrete generations before choosing a single fixed viewport containing every live cell in the episode, with room around the original calendar. During a fade, both endpoint generation numbers and populations are shown. The labeled reset is a visual transition back to the seed, not another Conway generation. No cells are injected and no activity is fabricated.
+The [collector](../observatory/data.py) reads the [public calendar](https://github.com/users/AmirInit/contributions) without credentials. If GitHub displays anonymized private contributions on the public profile, those aggregates are included. The calendar HTML can change. The collector checks dates, continuity, counts and intensity levels, retries network errors and stops on stale or malformed input.
 
-## Emergence Lab
+Every week is a column, with Sunday at the top. A day with at least one contribution starts alive. A day with twenty contributions still means one cell. The four shades of green at generation zero reflect GitHub’s intensity levels. The [snapshot](../lab/seed.json) contains the date range, total contributions and a list of `[week, weekday, level]` triples.
 
-The lab implements the same unbounded B3/S23 rules in browser-side JavaScript. Start, pause, step, reset, speed, and pattern controls operate on discrete states; the brief cell fade is visual only. Its viewport fits the current and preceding states. The chart records actual populations (the most recent 240 generations); growth is `(current − previous) / previous`, shown as `—` when the previous population is zero or no previous generation exists.
+## Reading the animation
 
-The lab detects extinction, a still life, and exact repeated configurations using absolute coordinates. It retains up to 1,000 distinct recent states, so it does not guarantee detection of longer cycles. Translated patterns such as gliders are not counted as repeats unless the complete state reappears at exactly the same coordinates. An empty set is reported as extinct, rather than as a still life. The public seed snapshot is generated alongside the GIF. The lab first requests the current `lab/seed.json` from this repository's `main` branch via GitHub's public raw endpoint, then falls back to its bundled snapshot if unavailable. The displayed date range identifies the snapshot in use; GitHub caches may delay updates.
+[Python](../observatory/life.py) and [JavaScript](../lab/life.mjs) apply the same synchronous Conway rule on an unbounded plane. An empty cell comes alive with exactly three live neighbors. A live cell survives with two or three. Each step uses all eight neighboring positions. Nothing wraps at the edge of the screen.
 
-## Reproduce and deploy
+The [renderer](../observatory/render.py) computes generations 0 through 24 before drawing. The viewport fits every live position in those states. The small graph traces the live population over the entire run. Its dot and counters identify the last complete generation during a fade. **Reset** marks the transition back to the calendar. The ribbon in the header is decorative.
 
-With Python 3.11+, Node.js 20+, and network access:
+## Running an experiment
+
+Choose the calendar, a glider, a blinker, a block, the R-pentomino or Acorn. Use **Play**, pause, step in either direction or drag along the population chart. The lab calculates the first 25 generations up front and keeps the latest 240 calculated states as the simulation continues. The timeline also supports arrow keys. At the end of the chart, press **Play** or step forward to extend it.
+
+At generation zero, select a cell to toggle it. On a keyboard, focus the board, move with the arrow keys and press Space or Enter. **Edit starting pattern** takes you back to your edited seed. **Reset** restores the selected original. All edits stay in browser memory.
+
+| Board mark | Meaning |
+| --- | --- |
+| Mint square | Alive in both runs |
+| Violet circle | Alive only in the edited run |
+| Violet outline | Alive only in the original run |
+
+The solid line and readouts follow the edited pattern. The dotted line follows the original. The difference counts positions that are alive in only one run. Two runs with equal populations can still differ. Growth is `(current − previous) / previous` and displays as a dash when the previous count is zero or unavailable.
+
+The lab checks for extinction, still lifes and exact cycles using absolute coordinates. It retains up to 1,000 recent distinct configurations for cycle detection. A traveling glider keeps moving to new coordinates. Long cycles may exceed this window.
+
+## Reproduce locally
+
+Use Python 3.11+ and Node.js 20+ from the repository root.
 
 ```sh
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m unittest discover -s tests -v
 node --test tests/lab.test.mjs
-.venv/bin/python -m observatory
+.venv/bin/python -m observatory --from-seed
 python3 -m http.server 8765 --directory lab
 ```
 
-Open `http://localhost:8765/` for the local lab. The generator renders and verifies both desktop and mobile GIFs and their static PNGs in a temporary directory before replacing the published files and public snapshot. Each GIF uses a shared episode-wide palette for compact, stable frame deltas and is limited to 5 MB. The README uses a GitHub-supported `<picture>` source for narrow displays and retains a desktop fallback; the PNGs provide static alternatives. GIFs work without README JavaScript and may be cached by GitHub.
+Open [the local lab](http://localhost:8765/). The `--from-seed` command rebuilds the four images offline and leaves the snapshot unchanged. Run `.venv/bin/python -m observatory` to fetch the public calendar and refresh both images and snapshot.
 
-The daily and manually dispatched refresh workflow runs only on `main`, uses contents-only write permission, serializes refreshes, and commits only changed assets and the snapshot. A failed fetch, validation, rendering, or non-fast-forward push leaves the last committed output intact. The separate Pages workflow deploys only the `lab/` directory to this repository's project site; it does not modify the personal website repository. Changes made by the refresh workflow's `GITHUB_TOKEN` do not trigger another Pages build, so the lab reads the current public snapshot from `main` with the bundled fallback described above. Scheduled Actions can be delayed by GitHub.
+The generator stages the desktop and mobile PNGs and GIFs, verifies them and decodes every GIF frame before replacing the published files. Each GIF uses a shared palette and has a 5 MB limit. The README requests a static image for reduced motion where the viewer supports that preference. The lab starts paused and skips fades when reduced motion is enabled.
 
-Inspired by [github4life](https://github.com/ethomson/github4life), which uses a multi-color decay variant and a finite GIF for GitHub's cache. This implementation retains canonical binary Conway rules and separates visualization from simulation. The bundled Manrope typeface is distributed under the [SIL Open Font License](../observatory/fonts/OFL.txt).
+## Refresh and deployment
+
+The [daily refresh](../.github/workflows/refresh.yml) runs on `main`, serializes updates and commits only changed images and the snapshot. A failed run leaves the last committed version available. The [Pages workflow](../.github/workflows/pages.yml) publishes only `lab/`. It leaves the separate personal website repository untouched.
+
+A scheduled commit made with `GITHUB_TOKEN` does not trigger another Pages build. The lab loads the bundled calendar and checks the current public snapshot on `main` in parallel. A valid snapshot at least as recent as the bundled one can replace it before the first interaction. Both requests may be cached. If neither source is available, the five classic patterns still work.
+
+Inspired by [github4life](https://github.com/ethomson/github4life). The bundled Manrope typeface is distributed under the [SIL Open Font License](../observatory/fonts/OFL.txt).

@@ -1,167 +1,214 @@
-import {step, signature, growth, classify, patterns, toSet, parse} from './life.mjs';
+import {Experiment, patterns, key} from './life.mjs';
+import {drawWorld, drawRibbon, drawChart, hitTest} from './draw.mjs';
+import {readSnapshot} from './calendar.mjs';
 
 const $ = id => document.getElementById(id);
-const world = $('world'), chart = $('chart');
-let contributionCells = null, snapshot = null;
-let live = new Set(), previous = new Set(), generation = 0, history = [], seen = new Map();
-let timer = null, transitionStart = 0, animation = 0, classification = 'Ready';
-const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const world = $('world'), pattern = $('pattern'), timeline = $('timeline');
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let snapshot = null, calendar = null, experiment, current, view, cursor = null;
+let timer = null, animation = null, interacted = false;
+const descriptions = {
+  glider: 'A glider moves diagonally by one square every four generations.',
+  blinker: 'The blinker alternates between two orientations.',
+  block: 'Each cell of the block has three neighbors. This pattern stays still.',
+  pentomino: 'The R-pentomino starts with five cells. Watch how far they spread.',
+  acorn: 'Acorn starts with seven cells and grows for thousands of generations.',
+};
 
-function validateSnapshot(data) {
-  if (!data || !Array.isArray(data.cells) || !/^\d{4}-\d\d-\d\d$/.test(data.from) || !/^\d{4}-\d\d-\d\d$/.test(data.through)
-      || !Number.isSafeInteger(data.contributions) || data.contributions < 0 || data.cells.length > 372) throw new Error('Invalid calendar snapshot');
-  const ids = new Set();
-  for (const cell of data.cells) {
-    if (!Array.isArray(cell) || cell.length !== 3 || !cell.every(Number.isInteger) || cell[0] < 0 || cell[0] > 53 || cell[1] < 0 || cell[1] > 6 || cell[2] < 1 || cell[2] > 4) throw new Error('Invalid calendar cell');
-    const id = `${cell[0]},${cell[1]}`;
-    if (ids.has(id)) throw new Error('Duplicate calendar cell');
-    ids.add(id);
-  }
-  if (data.contributions < ids.size) throw new Error('Invalid calendar total');
-  return data;
+function paint(previous = current, t = 1) {
+  view = drawWorld(world, current, previous, calendar, cursor, t, view);
 }
 
-async function loadSnapshot() {
-  // GitHub Actions commits do not trigger another Pages build. Fetching the
-  // committed snapshot keeps an already deployed lab current; bundled fallback
-  // keeps the lab usable if the public raw endpoint is unavailable.
-  for (const url of ['https://raw.githubusercontent.com/AmirInit/Amirinit/main/lab/seed.json', './seed.json']) {
-    try {
-      const response = await fetch(url, {signal: AbortSignal.timeout(3500)});
-      if (!response.ok) throw new Error('Snapshot unavailable');
-      return validateSnapshot(await response.json());
-    } catch { /* Try the bundled public snapshot. */ }
+function draw(previous) {
+  cancelAnimationFrame(animation);
+  if (!previous || !current.generation || reducedMotion.matches) {
+    paint();
+    return;
   }
-  throw new Error('The public contribution snapshot is unavailable.');
+  const start = performance.now();
+  const duration = Math.min(200, 800/Number($('speed').value));
+  function fade(now) {
+    const t = Math.max(0, Math.min(1, (now-start)/duration));
+    paint(previous, t*t*(3-2*t));
+    if (t < 1) animation = requestAnimationFrame(fade);
+  }
+  animation = requestAnimationFrame(fade);
+}
+
+function updateStatus() {
+  const playing = timer !== null;
+  $('play').classList.toggle('playing', playing);
+  $('play').querySelector('span').textContent = playing ? 'Pause' : 'Play';
+  $('status').textContent = playing ? 'Running' : current.generation ? 'Paused' : 'Ready';
+  const editable = !current.generation && !playing;
+  $('hint').hidden = !editable;
+  $('edit').hidden = editable;
+  world.tabIndex = editable ? 0 : -1;
+}
+
+function update(previous) {
+  const {generation, live, reference, growth, difference, state} = current;
+  const {frames, comparing} = experiment;
+  $('generation').textContent = generation;
+  $('population').textContent = live.size;
+  $('growth').textContent = growth === null ? '—' : (growth > 0 ? '+' : '') + (growth*100).toFixed(1) + '%';
+  $('state').textContent = state === 'Ready' ? 'Initial pattern' : state;
+  $('difference').textContent = difference === 1 ? '1 cell differs' : difference + ' cells differ';
+  $('legend').hidden = !comparing;
+  $('compare-help').hidden = !comparing;
+  $('back').disabled = generation === frames[0].generation;
+  timeline.min = frames[0].generation;
+  timeline.max = frames.at(-1).generation;
+  timeline.value = generation;
+  const counts = comparing ? live.size + ' edited · ' + reference.size + ' original' : live.size + ' live';
+  timeline.setAttribute('aria-valuetext', 'Generation ' + generation + ', ' + counts);
+  $('chart-value').textContent = 'Gen ' + generation + ' · ' + counts;
+  $('earliest').textContent = 'Gen ' + timeline.min;
+  $('latest').textContent = 'Gen ' + timeline.max;
+  updateStatus();
+  drawChart($('chart'), experiment, current);
+  draw(previous);
 }
 
 function stop() {
-  if (timer !== null) clearTimeout(timer);
+  clearTimeout(timer);
   timer = null;
-  $('play').textContent = '▶  Start';
-  $('status').textContent = 'PAUSED';
 }
 
 function reset() {
   stop();
-  cancelAnimationFrame(animation);
-  const choice = $('pattern').value;
-  const source = choice === 'contributions' ? contributionCells : patterns[choice];
-  live = toSet(source || []);
-  previous = new Set(live);
-  generation = 0;
-  history = [{generation, population: live.size}];
-  seen = new Map([[signature(live), 0]]);
-  classification = live.size ? 'Ready' : 'Extinct';
-  $('seed-label').textContent = choice === 'contributions' ? 'PUBLIC CONTRIBUTIONS' : choice.toUpperCase();
+  cursor = view = null;
+  const source = pattern.value;
+  if (source === 'contributions') {
+    calendar = new Map(snapshot.cells.map(([x,y,level]) => [key(x,y), level]));
+    experiment = new Experiment(snapshot.cells);
+    const date = day => new Date(day).toLocaleDateString('en-GB', {
+      day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC',
+    });
+    $('dataset-note').textContent = date(snapshot.from) + ' – ' + date(snapshot.through) +
+      ' · ' + snapshot.contributions.toLocaleString('en-US') + ' GitHub contributions';
+  } else {
+    calendar = null;
+    experiment = new Experiment(patterns[source]);
+    $('dataset-note').textContent = descriptions[source] +
+      (snapshot ? '' : ' The public GitHub calendar is unavailable.');
+  }
+  current = experiment.at(0);
   update();
-  drawWorld(1);
 }
 
-function advance() {
-  previous = live;
-  live = step(previous);
-  generation++;
-  classification = classify(live, previous, generation, seen);
-  const state = signature(live);
-  seen.delete(state);
-  seen.set(state, generation);
-  if (seen.size > 1000) seen.delete(seen.keys().next().value);
-  history.push({generation, population: live.size});
-  if (history.length > 240) history.shift();
+function editSeed() {
+  stop();
+  if (!experiment.at(0)) experiment.rebuild();
+  view = null;
+  current = experiment.at(0);
   update();
-  transitionStart = performance.now();
-  cancelAnimationFrame(animation);
-  if (reducedMotion) drawWorld(1);
-  else animation = requestAnimationFrame(animate);
+  world.focus({preventScroll: true});
 }
 
-function animate(now) {
-  const t = Math.min(1, (now-transitionStart)/Math.min(180, 800/Number($('speed').value)));
-  drawWorld(t*t*(3-2*t));
-  if (t < 1) animation = requestAnimationFrame(animate);
+function seek(generation, animate = false) {
+  const previous = current;
+  if (!generation) view = null;
+  if (generation > experiment.frames.at(-1).generation) experiment.extend();
+  current = experiment.at(generation);
+  cursor = null;
+  update(animate ? previous : null);
 }
 
-function run() {
-  if (timer !== null) { stop(); return; }
-  $('play').textContent = 'Ⅱ  Pause';
-  $('status').textContent = 'RUNNING';
-  const tick = () => { advance(); timer = setTimeout(tick, 1000/Number($('speed').value)); };
+function start() {
+  const tick = () => {
+    seek(current.generation + 1, true);
+    timer = setTimeout(tick, 1000/Number($('speed').value));
+  };
   timer = setTimeout(tick, 1000/Number($('speed').value));
+  updateStatus();
 }
 
-function update() {
-  $('generation').textContent = String(generation).padStart(3, '0');
-  $('population').textContent = live.size;
-  const delta = generation ? growth(previous.size, live.size) : null;
-  $('growth').textContent = delta === null ? '—' : `${delta > 0 ? '+' : ''}${(delta*100).toFixed(1)}%`;
-  $('state').textContent = classification;
-  drawChart();
+function pause() {
+  stop();
+  updateStatus();
+  draw();
 }
 
-function canvasSize(canvas) {
-  const rect = canvas.getBoundingClientRect();
-  const ratio = Math.min(devicePixelRatio || 1, 2);
-  const w = Math.max(1, Math.round(rect.width*ratio)), h = Math.max(1, Math.round(rect.height*ratio));
-  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-  const context = canvas.getContext('2d');
-  context.setTransform(ratio, 0, 0, ratio, 0, 0);
-  return [context, rect.width, rect.height];
+function toggle(point) {
+  if (!point || current.generation || timer !== null) return;
+  experiment.toggle(key(...point));
+  current = experiment.at(0);
+  update();
 }
 
-function drawWorld(t) {
-  $('transition-label').textContent = t < 1 ? `VISUAL TRANSITION TO GENERATION ${generation}` : 'DISCRETE STATE';
-  const [ctx, w, h] = canvasSize(world);
-  ctx.clearRect(0, 0, w, h);
-  const all = new Set([...previous, ...live]);
-  const points = [...all].map(parse);
-  let minX = Math.min(...points.map(p => p[0]), 0), maxX = Math.max(...points.map(p => p[0]), $('pattern').value === 'contributions' ? 53 : 6);
-  let minY = Math.min(...points.map(p => p[1]), 0), maxY = Math.max(...points.map(p => p[1]), 6);
-  minX -= 3; maxX += 3; minY -= 3; maxY += 3;
-  const pitch = Math.min((w-32)/(maxX-minX+1), (h-58)/(maxY-minY+1), 24);
-  const ox = (w - (maxX-minX+1)*pitch)/2, oy = (h - (maxY-minY+1)*pitch)/2-5;
-  for (let y = minY; y <= maxY; y++) for (let x = minX; x <= maxX; x++) {
-    const k = `${x},${y}`, was = previous.has(k), is = live.has(k);
-    let brightness = was && is ? 1 : was ? 1-t : is ? t : 0;
-    const a = [27, 47, 49], b = [130, 218, 185];
-    const color = a.map((n, i) => Math.round(n+(b[i]-n)*brightness));
-    ctx.fillStyle = `rgb(${color.join(',')})`;
-    const size = Math.max(1, pitch*.72), r = Math.min(3, size*.2);
-    ctx.beginPath(); ctx.roundRect(ox+(x-minX)*pitch, oy+(y-minY)*pitch, size, size, r); ctx.fill();
+function describeCell() {
+  if (!cursor) return;
+  const state = current.live.has(key(...cursor)) ? 'live' : 'empty';
+  $('cell-note').textContent = 'Cell ' + cursor.join(', ') + ', ' + state;
+}
+
+function attachControls() {
+  const markInteraction = () => { interacted = true; };
+  for (const name of ['pointerdown', 'keydown', 'input', 'change']) {
+    document.querySelector('main').addEventListener(name, markInteraction);
+  }
+  $('play').addEventListener('click', () => timer === null ? start() : pause());
+  $('step').addEventListener('click', () => { stop(); seek(current.generation+1, true); });
+  $('back').addEventListener('click', () => { stop(); seek(current.generation-1, true); });
+  $('reset').addEventListener('click', reset);
+  $('edit').addEventListener('click', editSeed);
+  pattern.addEventListener('change', reset);
+  $('speed').addEventListener('input', event => {
+    $('speed-value').textContent = event.target.value + '/s';
+    if (timer !== null) { stop(); start(); }
+  });
+  timeline.addEventListener('input', () => { stop(); seek(Number(timeline.value)); });
+  timeline.addEventListener('pointerdown', pause);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && timer !== null) pause();
+  });
+  world.addEventListener('click', event => {
+    const rect = world.getBoundingClientRect();
+    toggle(hitTest(view, event.clientX-rect.left, event.clientY-rect.top));
+  });
+  world.addEventListener('keydown', event => {
+    if (world.tabIndex !== 0) return;
+    const arrows = {ArrowLeft: [-1,0], ArrowRight: [1,0], ArrowUp: [0,-1], ArrowDown: [0,1]};
+    if (!arrows[event.key] && event.key !== ' ' && event.key !== 'Enter') return;
+    event.preventDefault();
+    cursor ??= [view.x + Math.floor(view.cols/2), view.y + Math.floor(view.rows/2)];
+    const delta = arrows[event.key];
+    if (!delta) toggle(cursor);
+    else {
+      cursor[0] = Math.max(view.x, Math.min(view.x + view.cols-1, cursor[0]+delta[0]));
+      cursor[1] = Math.max(view.y, Math.min(view.y + view.rows-1, cursor[1]+delta[1]));
+      paint();
+    }
+    describeCell();
+  });
+  world.addEventListener('blur', () => { cursor = null; paint(); });
+  new ResizeObserver(() => {
+    cursor = null;
+    drawRibbon($('ribbon'));
+    draw();
+    drawChart($('chart'), experiment, current);
+  }).observe(world);
+}
+
+// Load the bundled seed immediately. A scheduled GitHub Actions commit doesn't
+// redeploy Pages. Prefer a newer raw snapshot until the first interaction.
+async function initialize() {
+  const latest = readSnapshot('https://raw.githubusercontent.com/AmirInit/Amirinit/main/lab/seed.json')
+    .catch(() => null);
+  const bundled = await readSnapshot('./seed.json').catch(() => null);
+  snapshot = bundled ?? await latest;
+  const calendarOption = pattern.querySelector('[value="contributions"]');
+  calendarOption.disabled = !snapshot;
+  pattern.value = snapshot ? 'contributions' : 'glider';
+  reset();
+  attachControls();
+  document.querySelector('.console').inert = false;
+  const fresh = await latest;
+  if (fresh && bundled && !interacted && fresh.through >= bundled.through) {
+    snapshot = fresh;
+    reset();
   }
 }
 
-function drawChart() {
-  const [ctx, w, h] = canvasSize(chart);
-  ctx.clearRect(0,0,w,h);
-  const left=34, right=12, top=16, bottom=22, max=Math.max(1,...history.map(p=>p.population));
-  ctx.font='11px system-ui'; ctx.fillStyle='#91a9a5';
-  ctx.textAlign='left'; ctx.fillText(String(max),0,top+4); ctx.fillText('0',0,h-bottom+3);
-  ctx.strokeStyle='#28403f'; ctx.lineWidth=1;
-  for (let i=0; i<4; i++) { const y=top+(h-top-bottom)*i/3; ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(w-right,y);ctx.stroke(); }
-  if (!history.length) return;
-  const x = i => left+(w-left-right)*(history.length===1 ? 0 : i/(history.length-1));
-  const y = n => h-bottom-(h-top-bottom)*n/max;
-  ctx.strokeStyle='#82dab9'; ctx.lineWidth=2; ctx.beginPath();
-  history.forEach((p,i)=>i ? ctx.lineTo(x(i),y(p.population)) : ctx.moveTo(x(i),y(p.population)));ctx.stroke();
-  const last=history[history.length-1];ctx.fillStyle='#c0f1d1';ctx.beginPath();ctx.arc(x(history.length-1),y(last.population),3,0,Math.PI*2);ctx.fill();
-  $('chart-range').textContent = history.length === 1 ? 'GEN 0' : `GEN ${history[0].generation}–${last.generation}`;
-}
-
-$('play').addEventListener('click', run);
-$('step').addEventListener('click', () => { stop(); advance(); });
-$('reset').addEventListener('click', reset);
-$('pattern').addEventListener('change', reset);
-$('speed').addEventListener('input', e => { $('speed-value').textContent = `${e.target.value} / SEC`; });
-window.addEventListener('resize', () => { drawWorld(1); drawChart(); });
-
-try {
-  snapshot = await loadSnapshot();
-  contributionCells = snapshot.cells;
-  $('dataset-note').textContent = `Public GitHub calendar · ${snapshot.from} to ${snapshot.through} · ${snapshot.contributions} contributions. Reset returns to the selected initial state.`;
-} catch {
-  $('pattern').querySelector('[value=contributions]').disabled = true;
-  $('pattern').value = 'glider';
-  $('dataset-note').textContent = 'Public contribution data could not be loaded. The canonical patterns remain available.';
-}
-reset();
+initialize();
