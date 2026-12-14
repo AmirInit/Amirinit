@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {step, signature, growth, classify, patterns, toSet, Experiment, distance} from '../lab/life.mjs';
 import {layout, hitTest} from '../lab/draw.mjs';
-import {validateSnapshot} from '../lab/calendar.mjs';
+import {validateSnapshot, dayAt} from '../lab/calendar.mjs';
+import {encodeExperiment, decodeExperiment} from '../lab/share.mjs';
+import './impact.cases.mjs';
+import './share.cases.mjs';
 
 test('canonical still life, oscillator and glider on an unbounded plane', () => {
   const block = toSet(patterns.block), blinker = toSet(patterns.blinker), glider = toSet(patterns.glider);
@@ -93,4 +96,28 @@ test('the board fits its cells, keeps a steady view and maps taps to coordinates
       assert.deepEqual(hitTest(view, ox+(i-x+.5)*pitch, oy+(j-y+.5)*pitch), [i,j]);
     }
   }
+});
+
+test('selecting a date honors partial weeks and ignores the surrounding grid', () => {
+  const calendar = {from: '2025-01-01', through: '2025-12-31'};
+  assert.equal(dayAt(calendar, [0, 3]).toISOString().slice(0, 10), calendar.from);
+  assert.equal(dayAt(calendar, [1, 0]).toISOString().slice(0, 10), '2025-01-05');
+  assert.equal(dayAt(calendar, [52, 3]).toISOString().slice(0, 10), calendar.through);
+  for (const point of [[0, 2], [1, -1], [1, 7], [52, 4]]) assert.equal(dayAt(calendar, point), null);
+});
+
+test('shared changes reproduce both branches after the initial 25 frames', () => {
+  const first = new Experiment(patterns.glider);
+  first.toggle('0,1');
+  first.toggle('-1,2');
+  first.toggle('2,1');
+  const original = {pattern:'glider', edits:first.edits, generation:87};
+  const restored = decodeExperiment(encodeExperiment(original));
+  const second = new Experiment(patterns[restored.pattern], restored.edits);
+  for (const run of [first, second]) {
+    while (run.frames.at(-1).generation < restored.generation) run.extend();
+  }
+  assert.deepEqual(second.at(0), first.at(0));
+  assert.deepEqual(second.at(87), first.at(87));
+  assert.equal(second.original.size, 5);
 });

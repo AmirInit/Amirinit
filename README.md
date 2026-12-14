@@ -1,15 +1,15 @@
-<a href="https://amirinit.github.io/Amirinit/">
+<a href="https://amirinit.github.io/Amirinit/#one-day">
   <picture>
     <source media="(prefers-reduced-motion: reduce) and (max-width: 600px)" srcset="assets/observatory-mobile.png">
     <source media="(prefers-reduced-motion: reduce)" srcset="assets/observatory.png">
     <source media="(max-width: 600px)" srcset="assets/observatory-mobile.gif">
-    <img width="100%" src="assets/observatory.gif" alt="Amir Parsa Rabiei · AI research and security engineering. Open Life Observatory to explore my GitHub calendar evolving under Conway’s Game of Life.">
+    <img width="100%" src="assets/observatory.gif" alt="Amir Parsa Rabiei · AI research and security engineering. Open the one-day experiment to compare my contribution calendar with a version missing one active day.">
   </picture>
 </a>
 
 **[Try the lab →](https://amirinit.github.io/Amirinit/)** · [Method](docs/method.md) · [Still image](assets/observatory.png)
 
-Each active day on my GitHub calendar becomes a cell in Conway’s Game of Life. Change one cell in the lab to see how long the two patterns differ.
+**[What if I’d skipped one day?](https://amirinit.github.io/Amirinit/#one-day)** Each active day on my GitHub calendar becomes a cell in Conway’s Game of Life. The lab removes one day at a time to find the biggest change after 24 generations. The purple bars count the cells that differ.
 
 ## Hi, I’m Amir Parsa Rabiei
 

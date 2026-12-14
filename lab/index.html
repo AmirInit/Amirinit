@@ -5,6 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0b0d19">
   <meta name="description" content="Turn a year of Amir Parsa Rabiei’s public GitHub activity into Conway’s Game of Life. Change a cell and compare the two simulations.">
+  <meta property="og:title" content="Emergence Lab · Life Observatory">
+  <meta property="og:description" content="A year of GitHub activity in Conway’s Game of Life. Remove one day and compare the two patterns.">
+  <meta property="og:image" content="https://raw.githubusercontent.com/AmirInit/Amirinit/main/assets/observatory.png">
+  <meta name="twitter:card" content="summary_large_image">
   <title>Emergence Lab · Life Observatory</title>
   <link rel="icon" href="glider.svg" type="image/svg+xml">
   <link rel="preload" href="Manrope.ttf" as="font" crossorigin>
@@ -17,11 +21,20 @@
       <img src="glider.svg" alt="" width="25" height="25">Life Observatory
     </a>
     <nav aria-label="Project links">
-      <a href="#rules">How to play</a>
+      <a href="#rules" id="guide-link">How to play</a>
       <a href="https://github.com/AmirInit/Amirinit" aria-label="Source on GitHub">GitHub</a>
+      <button id="share" type="button" disabled>
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.8 1.8M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.8-1.8"/></svg>
+        <span>Copy link</span>
+      </button>
     </nav>
   </header>
   <main class="wrap">
+    <div id="message" role="status" hidden>
+      <span></span>
+      <input type="text" readonly aria-label="Experiment link" hidden>
+      <button class="link" type="button">Dismiss</button>
+    </div>
     <section class="intro">
       <canvas id="ribbon" aria-hidden="true"></canvas>
       <h1>Emergence <span>Lab.</span></h1>
@@ -30,6 +43,13 @@
     </section>
     <noscript>This experiment needs JavaScript. <a href="https://github.com/AmirInit/Amirinit/blob/main/assets/observatory.png">View the initial pattern.</a></noscript>
     <section class="console" inert aria-label="Life simulation">
+      <div class="feature" id="feature" hidden>
+        <div class="feature-copy">
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 18h3c5 0 6-12 11-12h4m-4-4 4 4-4 4M3 6h3c5 0 6 12 11 12h4m-4-4 4 4-4 4"/></svg>
+          <p><strong id="feature-title"></strong> <span id="feature-detail"></span></p>
+        </div>
+        <button class="link" type="button" id="compare"></button>
+      </div>
       <div class="toolbar">
         <label class="pattern">
           <span class="sr-only">Starting pattern</span>
@@ -92,11 +112,18 @@
     <section class="analysis" aria-labelledby="population-heading">
       <div>
         <h2 id="population-heading">Population</h2>
-        <p id="chart-help">Drag along the line to revisit a generation or preview the next few steps.</p>
+        <p id="chart-help">Drag across the chart to see the board at any point in the run.</p>
         <p id="compare-help" hidden>The dotted line follows the original pattern. The solid line follows your edit.</p>
       </div>
       <div class="chart-panel">
-        <div class="chart-head"><span>Live cells</span><span id="chart-value"></span></div>
+        <div class="chart-head">
+          <span id="chart-unit">Live cells</span>
+          <div id="chart-mode" role="group" aria-label="Chart measure" hidden>
+            <button type="button" id="show-count" aria-pressed="true">Live cells</button>
+            <button type="button" id="show-difference" aria-pressed="false">Differences</button>
+          </div>
+          <span id="chart-value"></span>
+        </div>
         <div class="timeline">
           <canvas id="chart" aria-hidden="true"></canvas>
           <input id="timeline" type="range" min="0" max="24" value="0" aria-label="Explore generations" aria-describedby="chart-help">
@@ -104,7 +131,7 @@
         <div class="chart-foot"><span id="earliest">Gen 0</span><span id="latest">Gen 24</span></div>
       </div>
     </section>
-    <section id="rules" aria-labelledby="rules-heading">
+    <section id="rules" tabindex="-1" aria-labelledby="rules-heading">
       <div>
         <h2 id="rules-heading">How to play</h2>
         <p>Pick a pattern and press <strong>Play</strong>. In the GitHub calendar, each active day starts alive. At each step, a cell’s fate depends on its current state and its eight neighbors.</p>
@@ -115,6 +142,8 @@
         <p>An empty square comes alive with exactly three live neighbors. A live cell survives with two or three. All other cells die or stay empty.</p>
         <h3>Try a one-cell change</h3>
         <p>Select the block and step forward. It stays still. Go back to generation zero, remove a corner and step again. Does the gap last?</p>
+        <h3>Share a discovery</h3>
+        <p>Use <strong>Copy link</strong> to save the starting pattern, your changes and the current generation. A shared calendar stays the same after tomorrow’s update. Links support up to 100 edits and generation 240.</p>
         <p id="keys">At generation zero, select cells to toggle them. With the board focused, use the arrow keys to move and Space to toggle. Reset clears edits.</p>
       </div>
     </section>
