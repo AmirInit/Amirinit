@@ -59,10 +59,10 @@ def ribbon(width, height):
 def banner(image, mobile):
     w = image.width
     x = 38 if mobile else 54
-    h = 264 if mobile else 240
+    h = 240 if mobile else 219
     glow(image, (w-155, 113), (510, 310), '#1d133b')
     glow(image, (w, 37), (280, 245), '#021c1b')
-    art, alpha = ribbon(473, 108) if mobile else ribbon(640, 211)
+    art, alpha = ribbon(473, 108) if mobile else ribbon(640, 197)
     image.paste(art, (w-art.width, -12 if mobile else 8), alpha)
     d = ImageDraw.Draw(image)
     # Folded A from the personal site, antialiased at the display size.
@@ -75,14 +75,14 @@ def banner(image, mobile):
     ):
         pen.polygon([(4*a, 4*b) for a, b in points], color)
     mark = mark.resize((42, 38), Image.Resampling.LANCZOS)
-    y = 39 if mobile else 31
+    y = 37 if mobile else 26
     image.paste(mark, (x, y), mark)
     d.text((x+56, y+18), 'A M I R I N I T', font=font(21, 800), fill=VIOLET, anchor='lm')
     face = font(65 if mobile else 69, 750)
     name = 'Amir Parsa Rabiei'
-    line = 151 if mobile else 140
+    line = 147 if mobile else 133
     d.text((x-3, line), name, font=face, fill=INK, anchor='ls')
     d.text((x-3+d.textlength(name, font=face), line), '.', font=face, fill=VIOLET, anchor='ls')
-    d.text((x, line+53), 'AI research   /   Security engineering',
+    d.text((x, line+48), 'AI research   /   Security engineering',
            font=font(30 if mobile else 28, 550), fill=MUTED, anchor='ls')
     d.line((x, h, w-x, h), fill='#323447')

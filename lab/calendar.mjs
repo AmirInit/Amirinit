@@ -38,3 +38,10 @@ export async function readSnapshot(url) {
   if (!response.ok) throw new Error('Snapshot unavailable');
   return validateSnapshot(await response.json());
 }
+
+// Calendar columns begin on Sunday, even if the first week is partial.
+export function dayAt(snapshot, [x, y]) {
+  const first = parseDay(snapshot.from);
+  const date = first + (x*7 + y - new Date(first).getUTCDay()) * DAY;
+  return y < 0 || y > 6 || date < first || date > parseDay(snapshot.through) ? null : new Date(date);
+}

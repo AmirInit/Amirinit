@@ -17,27 +17,62 @@ function surface(canvas) {
   return [ctx, width, height];
 }
 
-// Static decoration shared with the profile. No perpetual animation loop.
-export function drawRibbon(canvas) {
+// At phase zero the strands match the static profile header.
+function drawRibbon(canvas, phase) {
   const [ctx, w, h] = surface(canvas);
   const ink = ctx.createLinearGradient(0, 0, w, 0);
   ink.addColorStop(0, '#cf70ff');
   ink.addColorStop(.52, '#ab96ff');
   ink.addColorStop(1, '#72eaff');
   ctx.strokeStyle = ink;
-  ctx.shadowColor = '#8f6aff';
-  ctx.shadowBlur = 9;
+  const rotation = .28*Math.sin(phase);
+  const twist = .15*(1-Math.cos(phase));
   for (let i = 0; i < 32; i++) {
     const t = i/31;
     ctx.beginPath();
     ctx.globalAlpha = .6 + .34*(2*t-1)**2;
-    for (let x = 0; x <= w; x += 2) {
-      const phase = (x/w - .5)*2.6*Math.PI + 2.1*t - .1;
-      const y = .53 + .22*Math.cos(phase) + .11*Math.sin(phase*1.6 - 4.2*t) + .21*(t-.5);
+    for (let x = 0; x <= w; x += 3) {
+      const u = (x/w - .5)*2.6*Math.PI + 2.1*t - .1 + rotation + twist*(2*t-1);
+      const y = .53 + .22*Math.cos(u) + .11*Math.sin(u*1.6 - 4.2*t - twist) + .21*(t-.5);
       ctx.lineTo(x, h*y);
     }
     ctx.stroke();
   }
+}
+
+// The wave only moves during playback and while the header is in view.
+// Keep its phase across pauses. The clock never changes the Life simulation.
+export function ribbonPlayer(canvas, reducedMotion) {
+  let visible = false, playing = false, request = 0, last = 0, phase = 0;
+  function animate(now) {
+    if (now-last >= 30) {
+      phase += Math.min(50, now-last)*.00065;
+      last = now;
+      drawRibbon(canvas, phase);
+    }
+    request = requestAnimationFrame(animate);
+  }
+  function sync() {
+    cancelAnimationFrame(request);
+    if (reducedMotion.matches) {
+      phase = 0;
+      drawRibbon(canvas, phase);
+    } else if (playing && visible) {
+      last = performance.now();
+      request = requestAnimationFrame(animate);
+    }
+  }
+  new ResizeObserver(() => drawRibbon(canvas, phase)).observe(canvas);
+  new IntersectionObserver(([entry]) => {
+    visible = entry.isIntersecting;
+    sync();
+  }).observe(canvas);
+  reducedMotion.addEventListener('change', sync);
+  return active => {
+    if (active === playing) return;
+    playing = active;
+    sync();
+  };
 }
 
 // The viewport follows traveling patterns without wrapping the simulation.
@@ -69,11 +104,13 @@ export function hitTest(view, px, py) {
   return null;
 }
 
-export function drawWorld(canvas, frame, previous, calendar, cursor, t, lastView) {
+export function drawWorld(canvas, frame, previous, calendar, cursor, t, lastView, extent) {
   const [ctx, w, h] = surface(canvas);
   const {live, reference, generation} = frame;
   const all = new Set([...previous.live, ...live, ...previous.reference, ...reference]);
-  const view = layout(w, h, all, Boolean(calendar), lastView);
+  // A fixed camera keeps the 24-step comparison steady as both runs expand.
+  const points = extent && generation <= 24 && previous.generation <= 24 ? extent : all;
+  const view = layout(w, h, points, Boolean(calendar), lastView);
   const {x, y, pitch, cols, rows, ox, oy} = view;
   const size = pitch*.76, pad = (pitch-size)/2;
   function square(i, j) {
@@ -94,32 +131,41 @@ export function drawWorld(canvas, frame, previous, calendar, cursor, t, lastView
     }
   }
 
-  for (const cell of all) {
-    const [cx, cy] = parse(cell);
-    const before = previous.live.has(cell), now = live.has(cell);
-    const visible = now === before ? Number(now) : now ? t : 1-t;
-    const i = cx-x, j = cy-y;
-    ctx.globalAlpha = visible;
-    const original = reference.has(cell);
-    if (visible > 0) {
-      const level = !generation && calendar?.get(cell);
-      ctx.fillStyle = !original && now ? violet : level ? levels[level] : mint;
-      ctx.shadowBlur = pitch*.52;
-      ctx.shadowColor = ctx.fillStyle + '77';
-      if (!original && now) {
-        ctx.beginPath();
-        ctx.arc(ox+(i+.5)*pitch, oy+(j+.5)*pitch, size/2, 0, Math.PI*2);
-      } else square(i, j);
-      ctx.fill();
-      ctx.shadowBlur = 0;
-    }
-    if (original && !now) {
-      ctx.globalAlpha = t;
-      ctx.lineWidth = Math.min(2, pitch*.22);
+  // Keep persistent marks solid. A disappearing mark keeps its old shape
+  // and color throughout the fade, even when only the baseline was alive.
+  function mark(state, cell) {
+    const live = state.live.has(cell), original = state.reference.has(cell);
+    if (!live) return original ? 'outline' : null;
+    if (!original) return 'edited';
+    return (!state.generation && levels[calendar?.get(cell)]) || mint;
+  }
+
+  function paintMark(style, i, j, alpha) {
+    if (!style || alpha <= 0) return;
+    ctx.globalAlpha = alpha;
+    if (style === 'outline') {
+      ctx.lineWidth = Math.min(2, pitch*.24);
       ctx.strokeStyle = violet;
       square(i, j);
       ctx.stroke();
+      return;
     }
+    ctx.fillStyle = style === 'edited' ? violet : style;
+    ctx.shadowBlur = pitch*.52;
+    ctx.shadowColor = ctx.fillStyle + '77';
+    if (style === 'edited') {
+      ctx.beginPath();
+      ctx.arc(ox+(i+.5)*pitch, oy+(j+.5)*pitch, size/2, 0, Math.PI*2);
+    } else square(i, j);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+  }
+
+  for (const cell of all) {
+    const [cx, cy] = parse(cell);
+    const before = mark(previous, cell), after = mark(frame, cell);
+    if (before !== after) paintMark(before, cx-x, cy-y, 1-t);
+    paintMark(after, cx-x, cy-y, before === after ? 1 : t);
   }
   ctx.globalAlpha = 1;
   if (cursor && !generation) {
@@ -130,10 +176,10 @@ export function drawWorld(canvas, frame, previous, calendar, cursor, t, lastView
   return view;
 }
 
-export function drawChart(canvas, experiment, frame) {
+export function drawChart(canvas, experiment, frame, differences = false) {
   const [ctx, w, h] = surface(canvas);
   const {frames, comparing} = experiment;
-  const peak = Math.max(1, ...frames.map(f => Math.max(f.live.size, f.reference.size)));
+  const peak = Math.max(1, ...frames.map(f => differences ? f.difference : Math.max(f.live.size, f.reference.size)));
   const x = f => 8 + (w-16)*(f.generation-frames[0].generation)/(frames.length-1);
   const y = n => h-10-(h-24)*n/peak;
   ctx.strokeStyle = '#2c3248';
@@ -146,6 +192,21 @@ export function drawChart(canvas, experiment, frame) {
     ctx.stroke();
   }
 
+  if (differences) {
+    const width = Math.min(16, (w-16)/(frames.length-1)*.72);
+    for (const point of frames) {
+      if (!point.difference) continue;
+      ctx.fillStyle = point === frame ? '#f4f5ff' : point.generation < frame.generation ? violet : '#7362b0';
+      ctx.beginPath();
+      ctx.roundRect(x(point)-width/2, y(point.difference), width, y(0)-y(point.difference), 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#f4f5ff';
+    ctx.beginPath();
+    ctx.arc(x(frame), y(frame.difference)-5, 3, 0, Math.PI*2);
+    ctx.fill();
+    return;
+  }
   ctx.beginPath();
   for (const point of frames) ctx.lineTo(x(point), y(point.live.size));
   ctx.strokeStyle = mint;

@@ -48,15 +48,25 @@ export function distance(a, b) {
 }
 
 export class Experiment {
-  constructor(cells) {
+  constructor(cells, edits = []) {
     this.original = toSet(cells);
     this.seed = new Set(this.original);
+    // Restore the complete seed before constructing any generations.
+    for (const cell of edits) this.flip(cell);
     this.rebuild();
   }
 
+  get edits() {
+    return [...new Set([...this.original, ...this.seed])]
+      .filter(cell => this.original.has(cell) !== this.seed.has(cell));
+  }
+
+  flip(cell) {
+    if (!this.seed.delete(cell)) this.seed.add(cell);
+  }
+
   toggle(cell) {
-    if (this.seed.has(cell)) this.seed.delete(cell);
-    else this.seed.add(cell);
+    this.flip(cell);
     this.rebuild();
   }
 
