@@ -35,5 +35,62 @@ export const patterns = {
   glider: [[1,0],[2,1],[0,2],[1,2],[2,2]],
   blinker: [[0,0],[1,0],[2,0]],
   block: [[0,0],[1,0],[0,1],[1,1]],
+  pentomino: [[1,0],[2,0],[0,1],[1,1],[1,2]],
+  acorn: [[1,0],[3,1],[0,2],[1,2],[4,2],[5,2],[6,2]],
 };
 export const toSet = cells => new Set(cells.map(([x,y]) => key(x,y)));
+
+// Count occupied positions that differ, including swaps with no net growth.
+export function distance(a, b) {
+  let different = a.size + b.size;
+  for (const cell of a) if (b.has(cell)) different -= 2;
+  return different;
+}
+
+export class Experiment {
+  constructor(cells) {
+    this.original = toSet(cells);
+    this.seed = new Set(this.original);
+    this.rebuild();
+  }
+
+  toggle(cell) {
+    if (this.seed.has(cell)) this.seed.delete(cell);
+    else this.seed.add(cell);
+    this.rebuild();
+  }
+
+  rebuild() {
+    const difference = distance(this.seed, this.original);
+    this.comparing = difference > 0;
+    this.seen = new Map([[signature(this.seed), 0]]);
+    this.frames = [{
+      generation: 0, live: new Set(this.seed), reference: this.original,
+      state: this.seed.size ? 'Ready' : 'Extinct', difference, growth: null,
+    }];
+    // The same 25 generations as the profile are immediately seekable.
+    for (let i = 0; i < 24; i++) this.extend();
+  }
+
+  extend() {
+    const last = this.frames.at(-1);
+    const generation = last.generation + 1;
+    const live = step(last.live);
+    const reference = this.comparing ? step(last.reference) : live;
+    const state = classify(live, last.live, generation, this.seen);
+    const id = signature(live);
+    this.seen.delete(id);
+    this.seen.set(id, generation);
+    if (this.seen.size > 1000) this.seen.delete(this.seen.keys().next().value);
+    this.frames.push({
+      generation, live, reference, state,
+      difference: this.comparing ? distance(live, reference) : 0,
+      growth: growth(last.live.size, live.size),
+    });
+    if (this.frames.length > 240) this.frames.shift();
+  }
+
+  at(generation) {
+    return this.frames[generation - this.frames[0].generation];
+  }
+}

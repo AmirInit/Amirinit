@@ -1,4 +1,6 @@
+import json
 import tempfile
+from contextlib import chdir
 import unittest
 from datetime import date, datetime, timedelta, timezone
 from io import BytesIO
@@ -9,7 +11,7 @@ from PIL import Image
 from observatory.data import fetch_calendar, parse_calendar, seed
 from observatory.life import step
 from observatory.render import render, episode, viewport
-from observatory.__main__ import snapshot
+from observatory.__main__ import main, snapshot, ASSETS
 
 
 def fixture():
@@ -73,11 +75,40 @@ class DataTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'stale'):
                 fetch_calendar()
 
+    def test_replay_rebuilds_images_offline_without_rewriting_calendar(self):
+        data = snapshot(fixture(), seed(fixture()))
+        saved = json.dumps(data, indent=2).encode()
+        with tempfile.TemporaryDirectory() as tmp, chdir(tmp):
+            Path('lab').mkdir()
+            Path('lab/seed.json').write_bytes(saved)
+            with patch('sys.argv', ['observatory', '--from-seed']), \
+                    patch('observatory.__main__.fetch_calendar') as fetch, \
+                    patch('observatory.__main__.render', side_effect=lambda d, p: render(d, p, 3, 2)):
+                main()
+            fetch.assert_not_called()
+            self.assertEqual(Path('lab/seed.json').read_bytes(), saved)
+            self.assertEqual({p.name for p in Path('assets').iterdir()}, set(ASSETS))
+
+    def test_failed_render_preserves_all_published_assets(self):
+        with tempfile.TemporaryDirectory() as tmp, chdir(tmp):
+            Path('lab').mkdir()
+            Path('assets').mkdir()
+            files = [Path('lab/seed.json')] + [Path('assets')/name for name in ASSETS]
+            for path in files:
+                path.write_bytes(b'old version')
+            with patch('sys.argv', ['observatory']), \
+                    patch('observatory.__main__.fetch_calendar', return_value=fixture()), \
+                    patch('observatory.__main__.render', side_effect=ValueError('render failed')):
+                with self.assertRaisesRegex(ValueError, 'render failed'):
+                    main()
+            for path in files:
+                self.assertEqual(path.read_bytes(), b'old version')
+
     def test_render_deterministic(self):
         days = fixture()
         with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
-            render(days, seed(days), a, generations=4, subdivisions=2)
-            render(days, seed(days), b, generations=4, subdivisions=2)
+            render(snapshot(days, seed(days)), a, generations=4, subdivisions=2)
+            render(snapshot(days, seed(days)), b, generations=4, subdivisions=2)
             for name in ('observatory.png', 'observatory.gif', 'observatory-mobile.png', 'observatory-mobile.gif'):
                 self.assertEqual((Path(a)/name).read_bytes(), (Path(b)/name).read_bytes())
                 with Image.open(Path(a)/name) as im:

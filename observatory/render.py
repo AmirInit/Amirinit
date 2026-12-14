@@ -1,26 +1,16 @@
-"""Render Conway states as a finite, visually interpolated episode.
-
-Interpolation and afterglow are presentation only; each state comes from step().
-"""
+"""Render a finite Conway episode from an immutable public calendar snapshot."""
+from datetime import date
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFont
+
+from PIL import Image, ImageColor, ImageDraw
+
+from .banner import BG, INK, MINT, MUTED, VIOLET, banner, font, glow
 from .life import step
 
-BG = (10, 19, 24)
-PANEL = (15, 29, 33)
-GRID = (25, 43, 46)
-BORDER = (46, 71, 70)
-MUTED = (139, 166, 163)
-WHITE = (230, 241, 234)
-TEAL = (130, 218, 185)
-PALETTE = [(25, 43, 46), (53, 119, 98), (76, 159, 124), (116, 202, 153), (194, 237, 196)]
-FONT_PATH = Path(__file__).parent / 'fonts' / 'Manrope.ttf'
-
-
-def font(size, bold=False):
-    face = ImageFont.truetype(str(FONT_PATH), size)
-    face.set_variation_by_axes([700 if bold else 500])
-    return face
+# The four nonzero levels are only used for the GitHub seed.
+LEVELS = (None, '#3fc9ab', '#61dfbc', '#8dffde', '#e3fff4')
+ACTIVE = '#84ffdc'
+GRID = '#28324a'
 
 
 def episode(initial, count=25):
@@ -39,88 +29,127 @@ def viewport(states, initial):
             max(x for x, y in points) + 2, max(y for x, y in points) + 2)
 
 
-def mix(a, b, t):
-    return tuple(round(x + (y - x) * t) for x, y in zip(a, b))
-
-
-def draw_frame(days, initial, current, nxt, generation, fraction, bounds, mobile=False, reset=False):
-    width, height = (720, 860) if mobile else (1200, 680)
-    im = Image.new('RGB', (width, height), BG)
-    d = ImageDraw.Draw(im)
-    margin = 35 if mobile else 48
-    d.rounded_rectangle((1, 1, width-2, height-2), radius=18, outline=BORDER, width=2)
-    d.text((margin, 35), 'AMIRINIT  /  LIFE OBSERVATORY', font=font(22 if mobile else 21, True), fill=TEAL)
-    d.text((margin, 76), 'Order, in motion.', font=font(43 if mobile else 49, True), fill=WHITE)
-    d.text((margin, 145), 'A contribution calendar, set in motion.', font=font(23 if mobile else 24), fill=MUTED)
-    top = 215 if mobile else 210
-    bottom = 645 if mobile else 535
-    d.rounded_rectangle((margin, top, width-margin, bottom), radius=12, fill=PANEL, outline=BORDER, width=1)
-    label = 'RESTART  /  RETURNING TO SEED' if reset else 'CONWAY  /  B3–S23'
-    d.text((margin+22, top+21), label, font=font(20 if mobile else 19, True), fill=TEAL)
-    # During a crossfade both discrete endpoints are shown, not a fabricated count.
-    if fraction:
-        stats = f'GEN {generation:02} → {(generation + 1):02}    ·    LIVE {len(current)} → {len(nxt)}'
-    else:
-        stats = f'GEN {generation:02}    ·    LIVE {len(current)}'
-    if reset:
-        stats = f'GEN {generation:02} → 00    ·    LIVE {len(current)} → {len(nxt)}'
-    stats_pos = (margin+22, top+58) if mobile else (width-margin-420, top+21)
-    d.text(stats_pos, stats, font=font(22 if mobile else 21, True), fill=WHITE)
+def grid(image, bounds, mobile):
+    """Lay out the plane once. Keep the calendar still as its cells evolve."""
+    width = image.width
+    margin, top, bottom = (38, 452, 693) if mobile else (54, 320, 606)
     xmin, ymin, xmax, ymax = bounds
     cols, rows = xmax-xmin+1, ymax-ymin+1
-    available_w = width - 2*(margin+28)
-    available_h = bottom - top - (120 if mobile else 92)
-    pitch = min(available_w / cols, available_h / rows, 20 if not mobile else 12)
+    pitch = min((width-2*margin)/cols, (bottom-top)/rows, 18)
     x0 = (width-cols*pitch)/2
-    y0 = top + (105 if mobile else 75) + (available_h-rows*pitch)/2
-    pad = max(0.7, pitch*0.15)
-    active = TEAL
-    eased = fraction*fraction*(3-2*fraction)
+    y0 = (top+bottom-rows*pitch)/2
+    # Extra columns give narrow episodes a soft edge without changing scale.
+    extra = max(0, int((x0-margin)/pitch))
+    size = max(2, 2*round(pitch*.39))
+    empty = Image.new('L', image.size)
+    d = ImageDraw.Draw(empty)
+    boxes = {}
     for row in range(rows):
-        for col in range(cols):
-            p = (xmin+col, ymin+row)
-            old = PALETTE[initial.get(p, 3)] if generation == 0 and p in current else active
-            if p in current and p in nxt:
-                color = mix(old, active, eased) if generation == 0 else active
-            elif p in current:
-                color = mix(old, GRID, eased)
-            elif p in nxt:
-                color = mix(GRID, active if not reset else PALETTE[initial.get(p, 3)], eased)
-            else:
-                color = GRID
-            x, y = x0+col*pitch, y0+row*pitch
-            d.rounded_rectangle((round(x+pad), round(y+pad), round(x+pitch-pad), round(y+pitch-pad)), radius=max(1, round(pitch*.18)), fill=color)
+        for col in range(-extra, cols+extra):
+            x = round(x0+(col+.5)*pitch-size/2)
+            y = round(y0+(row+.5)*pitch-size/2)
+            box = (x, y, x+size-1, y+size-1)
+            boxes[(xmin+col, ymin+row)] = box
+            edge = min(row, rows-1-row, col+extra, cols+extra-1-col)
+            strength = min(1, (edge+1)/6)
+            d.rounded_rectangle(box, radius=2, fill=round(230*strength))
+    image.paste(GRID, mask=empty)
+    return boxes
+
+
+def sparkline(image, populations, mobile):
+    """Show the whole episode, with a moving marker for the current state."""
+    left, width, top, height = (40, 636, 366, 51) if mobile else (596, 198, 263, 31)
+    low, high = min(populations), max(populations)
+    points = []
+    for i, count in enumerate(populations):
+        x = left + width*i/(len(populations)-1)
+        y = top + height*((high-count)/(high-low) if high != low else .5)
+        points.append((round(x), round(y)))
+    layer = Image.new('RGBA', (4*image.width, 4*(height+8)))
+    d = ImageDraw.Draw(layer)
+    d.line([(4*x, 4*(y-top+4)) for x, y in points], fill='#697894', width=9, joint='curve')
+    line = layer.resize((image.width, height+8), Image.Resampling.LANCZOS)
+    image.paste(line, (0,top-4), line)
+    return points
+
+
+def plural(count, unit):
+    return f"{count:,} {unit}{'' if count == 1 else 's'}"
+
+
+def backdrop(data, bounds, populations, mobile):
+    size = (720, 860) if mobile else (1200, 680)
+    image = Image.new('RGB', size, BG)
+    glow(image, (size[0]//2, size[1]), (850, 490), '#02151b')
+    banner(image, mobile)
+    d = ImageDraw.Draw(image)
+    x, y = (38, 316) if mobile else (54, 279)
+    for i, j in ((1, 0), (2, 1), (0, 2), (1, 2), (2, 2)):
+        a, b = x + i*12, y-17 + j*12
+        d.rounded_rectangle((a,b,a+9,b+9), 2, MINT)
+    d.text((x+50, y-1), 'Life Observatory', font=font(34 if mobile else 32, 720), fill=INK, anchor='lm')
+    start = date.fromisoformat(data['from']).strftime('%d %b %Y')
+    end = date.fromisoformat(data['through']).strftime('%d %b %Y')
+    details = plural(data['contributions'], 'contribution') + '   ·   ' + plural(len(data['cells']), 'active day')
     if mobile:
-        d.text((margin, 686), f'{days[0][0].isoformat()}  —  {days[-1][0].isoformat()}', font=font(22), fill=WHITE)
-        d.text((margin, 724), f'{sum(d[1] for d in days)} CONTRIBUTIONS  /  {len(initial)} SEED CELLS', font=font(20, True), fill=MUTED)
-        d.text((margin, 786), 'PUBLIC DATA  ·  FINITE EPISODE', font=font(19, True), fill=TEAL)
+        d.text((x, 742), details, font=font(28, 600), fill=INK, anchor='lm')
+        d.text((x, 797), f'{start} – {end}', font=font(26), fill=MUTED, anchor='lm')
     else:
-        d.text((margin, 572), f'{days[0][0].isoformat()}  —  {days[-1][0].isoformat()}', font=font(22), fill=WHITE)
-        d.text((margin, 614), f'{sum(d[1] for d in days)} CONTRIBUTIONS  /  {len(initial)} SEED CELLS', font=font(19, True), fill=MUTED)
-        d.text((width-438, 572), 'PUBLIC DATA  /  FINITE EPISODE', font=font(19, True), fill=TEAL)
-        d.text((width-438, 614), 'COLOR INDICATES SEED INTENSITY', font=font(17), fill=MUTED)
-    return im
+        d.text((x, 642), details, font=font(23, 600), fill=MUTED, anchor='lm')
+        d.text((size[0]-x, 642), f'{start} – {end}', font=font(23), fill=MUTED, anchor='rm')
+    boxes = grid(image, bounds, mobile)
+    points = sparkline(image, populations, mobile)
+    return image, boxes, points
 
 
-def render(days, initial, output, generations=25, subdivisions=4):
+def draw_state(base, boxes, initial, state, generation):
+    """Draw only live cells on top of the cached, empty calendar."""
+    frame = base.copy()
+    d = ImageDraw.Draw(frame)
+    for cell in state:
+        left, top, right, bottom = boxes[cell]
+        d.rounded_rectangle((left-1, top-1, right+1, bottom+1), 3, fill='#1b4b50')
+    for cell in state:
+        color = ACTIVE if generation else LEVELS[initial[cell]]
+        d.rounded_rectangle(boxes[cell], 2, fill=color)
+    return frame
+
+
+def readout(image, points, generation, population, mobile, reset):
+    d = ImageDraw.Draw(image)
+    x, y = points[generation]
+    d.ellipse((x-8, y-8, x+8, y+8), fill='#20504f')
+    d.ellipse((x-5, y-5, x+5, y+5), fill=MINT)
+    x, y, size = (682, 316, 25) if mobile else (1146, 279, 25)
+    label = 'Reset' if reset else f'Gen {generation:02}'
+    d.text((399 if mobile else 864, y), label, font=font(size, 700), fill=MINT, anchor='lm')
+    d.text((x, y), plural(population, 'live cell'), font=font(size), fill=INK, anchor='rm')
+
+
+def render(data, output, generations=25, subdivisions=4):
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     if generations < 2 or subdivisions < 1:
         raise ValueError('at least two generations and one subdivision are required')
+    initial = {(x, y): level for x, y, level in data['cells']}
     states = episode(initial, generations)
     bounds = viewport(states, initial)
+    populations = [len(state) for state in states]
     for mobile, suffix in ((False, ''), (True, '-mobile')):
+        base, boxes, points = backdrop(data, bounds, populations, mobile)
         frames, durations = [], []
-        for generation, (current, nxt) in enumerate(zip(states, states[1:])):
+        first = current = draw_state(base, boxes, initial, states[0], 0)
+        for gen in range(generations):
+            last = gen == generations - 1
+            nxt = first if last else draw_state(base, boxes, initial, states[gen+1], gen+1)
             for part in range(subdivisions):
-                frames.append(draw_frame(days, initial, current, nxt, generation, part/subdivisions, bounds, mobile))
-                durations.append(1050 if generation == 0 and part == 0 else 100)
-        frames.append(draw_frame(days, initial, states[-1], states[-1], len(states)-1, 0, bounds, mobile))
-        durations.append(900)
-        # The reset is explicitly labeled and is not a Conway transition.
-        for part in range(1, 4):
-            frames.append(draw_frame(days, initial, states[-1], states[0], len(states)-1, part/4, bounds, mobile, True))
-            durations.append(100)
+                t = part / subdivisions
+                frame = Image.blend(current, nxt, t*t*(3-2*t))
+                readout(frame, points, gen, populations[gen], mobile, last and part > 0)
+                frames.append(frame)
+                durations.append(1500 if gen == part == 0 else 900 if last and not part else 90)
+            current = nxt
         frames[0].save(output / f'observatory{suffix}.png', optimize=True)
         # One palette for the entire episode keeps unchanged antialiased text
         # and background pixels identical between frames, improving GIF deltas.
@@ -129,7 +158,11 @@ def render(days, initial, output, generations=25, subdivisions=4):
         for index in range(8):
             sample = frames[round(index * (len(frames) - 1) / 7)]
             atlas.paste(sample.resize(thumb, Image.Resampling.NEAREST), (index * thumb[0], 0))
-        palette = atlas.quantize(colors=192, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+        palette = atlas.quantize(colors=248, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+        # Keep small, semantically important highlights out of median-cut buckets.
+        reserved = [*LEVELS[1:], ACTIVE, MINT, VIOLET, INK]
+        palette.putpalette(palette.getpalette()[:248*3] +
+                           [v for color in reserved for v in ImageColor.getrgb(color)])
         encoded = [frame.quantize(palette=palette, dither=Image.Dither.NONE) for frame in frames]
         encoded[0].save(output / f'observatory{suffix}.gif', save_all=True, append_images=encoded[1:],
                         duration=durations, loop=0, optimize=True, disposal=1)
